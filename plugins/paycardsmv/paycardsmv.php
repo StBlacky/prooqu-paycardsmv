@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.8
+  Version: 1.2.9
   Author: StB
   Author URI:
  */
@@ -45,6 +45,7 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				<p><?php echo esc_html__( 'URL of check payment page', 'paycardsmv' ); ?> (checkURL): <?php echo esc_html( home_url( '/wc-api/' . $this->id . '_check' ) ); ?></p>
 				<p><?php echo esc_html__( 'URL of payment confirmation page', 'paycardsmv' ); ?> (payURL): <?php echo esc_html( home_url( '/wc-api/' . $this->id . '_pay' ) ); ?></p>
 				<p><?php echo esc_html__( 'Please place 2 shortcodes on returning back page (backURL)', 'paycardsmv' ); ?><br/><b>mygate_return_success</b><br/><b>mygate_return_error</b></p>
+				<p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=mygate-selftest' ) ); ?>">Тест checkURL / payURL и лог</a></p>
 				<?php
 			}
 
@@ -186,6 +187,12 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 						'label'       => __( 'Return transID on checkURL even if signature validation fails (diagnostic mode)', 'paycardsmv' ),
 						'default'     => 'yes',
 						'description' => __( 'Use temporarily for error 130 troubleshooting, then disable.', 'paycardsmv' ),
+					),
+					'mygate_debug_screen'   => array(
+						'title'   => __( 'Show diagnostics on screen', 'paycardsmv' ),
+						'type'    => 'checkbox',
+						'label'   => __( 'Show request details on the error page when payment/init fails', 'paycardsmv' ),
+						'default' => 'yes',
 					),
 					'description'           => array(
 						'title'       => __( 'Description', 'woocommerce' ),
@@ -750,6 +757,9 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$base .= $trans_id . ':' . $datetime . ':';
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
+				if ( $this->is_selftest_request() ) {
+					header( 'X-Mygate-Signature: ' . ( hash_equals( $expected, strtoupper( (string) $signature ) ) ? 'ok' : 'fail' ) );
+				}
 				$this->write_debug_log(
 					'pay_signature',
 					array(
@@ -769,6 +779,11 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				if ( ! $order ) {
 					$this->write_debug_log( 'pay_order_missing', array( 'order' => $number ) );
 					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
+				}
+
+				if ( $this->is_selftest_request() ) {
+					$this->write_debug_log( 'pay_selftest_ok', array( 'order' => $number, 'transID' => $trans_id ) );
+					$this->respond_plain( 'OK' );
 				}
 
 				$prev_trans_id = $order->get_meta( '_transID' );
@@ -859,6 +874,10 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 						'soft_confirm' => $this->get_option( 'mygate_soft_check_confirm' ),
 					)
 				);
+				$selftest = $this->is_selftest_request();
+				if ( $selftest ) {
+					header( 'X-Mygate-Signature: ' . ( $signature_ok ? 'ok' : 'fail' ) );
+				}
 				if ( ! $signature_ok ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
 					if ( 'yes' !== $this->get_option( 'mygate_soft_check_confirm' ) ) {
@@ -876,6 +895,11 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
 				}
 
+				if ( $selftest ) {
+					$this->write_debug_log( 'check_selftest_ok', array( 'order' => $number, 'transID' => $trans_id ) );
+					$this->respond_plain( $trans_id );
+				}
+
 				$order->update_meta_data( '_transID', $trans_id );
 				$order->update_meta_data( '_payment_date', $datetime );
 				$order->update_status( 'pending', __( 'Order directed to payment gateway', 'paycardsmv' ) );
@@ -891,6 +915,256 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					)
 				);
 				$this->respond_plain( $trans_id );
+			}
+
+			protected function is_selftest_request() {
+				if ( empty( $_SERVER['HTTP_X_MYGATE_SELFTEST'] ) ) {
+					return false;
+				}
+				$token = sanitize_key( wp_unslash( $_SERVER['HTTP_X_MYGATE_SELFTEST'] ) );
+				return '' !== $token && (bool) get_transient( 'mygate_selftest_' . $token );
+			}
+
+			protected function response_header( $response, $name ) {
+				$value = wp_remote_retrieve_header( $response, $name );
+				return is_array( $value ) ? implode( ', ', $value ) : (string) $value;
+			}
+
+			/**
+			 * Sends the same signed request the gateway sends (section 3.2.1 / 3.4) to our own checkURL or payURL.
+			 * Self-test requests carry a one-time token and never modify the order.
+			 */
+			public function run_selftest( $kind, $order_id ) {
+				$order = wc_get_order( $order_id );
+				if ( ! $order ) {
+					return array( 'error' => 'Заказ #' . $order_id . ' не найден' );
+				}
+
+				$amountcurr          = (string) $order->get_currency();
+				$currency            = (string) $this->get_option( 'mygate_paycurrency' );
+				$account             = (string) $this->get_option( 'mygate_account_' . $amountcurr );
+				list( $key1, $key2 ) = $this->get_secret_pair( $amountcurr, $currency );
+				if ( ! $account || ! $key1 || ! $key2 ) {
+					return array( 'error' => 'Для валюты ' . $amountcurr . ' не заполнены account / secret_1 / secret_2 в настройках' );
+				}
+
+				$amount      = number_format( (float) $order->get_total(), 2, '.', '' );
+				$number      = (string) $order->get_id();
+				$description = __( 'Payment for order # ', 'paycardsmv' ) . $number;
+				$trtype      = '1';
+				$trans_id    = 'TEST' . time();
+				$datetime    = gmdate( 'Y-m-d H:i:s' );
+
+				if ( 'pay' === $kind ) {
+					$fields   = array(
+						'amount'       => $amount,
+						'amountcurr'   => $amountcurr,
+						'currency'     => $currency,
+						'number'       => $number,
+						'description'  => $description,
+						'trtype'       => $trtype,
+						'payamount'    => $amount,
+						'percentplus'  => '0',
+						'percentminus' => '0',
+						'account'      => $account,
+						'transID'      => $trans_id,
+						'datetime'     => $datetime,
+					);
+					$base     = $amount . ':' . $amountcurr . ':' . $currency . ':' . $number . ':' . $description . ':' . $trtype . ':'
+						. $amount . ':0:0:' . $account . ':' . $trans_id . ':' . $datetime . ':';
+					$expected = 'OK';
+				} else {
+					$kind     = 'check';
+					$fields   = array(
+						'opertype'    => 'pay',
+						'amount'      => $amount,
+						'amountcurr'  => $amountcurr,
+						'currency'    => $currency,
+						'number'      => $number,
+						'description' => $description,
+						'trtype'      => $trtype,
+						'account'     => $account,
+						'transID'     => $trans_id,
+						'datetime'    => $datetime,
+					);
+					$base     = 'pay:' . $amount . ':' . $amountcurr . ':' . $currency . ':' . $number . ':' . $description . ':' . $trtype . ':'
+						. $account . ':' . $trans_id . ':' . $datetime . ':';
+					$expected = $trans_id;
+				}
+				$fields['signature'] = $this->make_signature( $base, $key1, $key2 );
+
+				$token = strtolower( wp_generate_password( 24, false, false ) );
+				set_transient( 'mygate_selftest_' . $token, 1, 5 * MINUTE_IN_SECONDS );
+
+				$url      = home_url( '/wc-api/' . $this->id . '_' . $kind );
+				$started  = microtime( true );
+				$response = wp_remote_post(
+					$url,
+					array(
+						'timeout'     => 30,
+						'redirection' => 0,
+						'headers'     => array( 'X-Mygate-Selftest' => $token ),
+						'body'        => $fields,
+					)
+				);
+				$elapsed  = (int) round( ( microtime( true ) - $started ) * 1000 );
+				delete_transient( 'mygate_selftest_' . $token );
+
+				$result = array(
+					'kind'       => $kind,
+					'url'        => $url,
+					'fields'     => $fields,
+					'base'       => $base . 'key_1:key_2',
+					'expected'   => $expected,
+					'elapsed_ms' => $elapsed,
+				);
+				if ( is_wp_error( $response ) ) {
+					$result['error'] = 'Запрос не дошёл до сайта: ' . $response->get_error_message();
+					return $result;
+				}
+
+				$body                       = (string) wp_remote_retrieve_body( $response );
+				$result['http_code']        = (int) wp_remote_retrieve_response_code( $response );
+				$result['location']         = $this->response_header( $response, 'location' );
+				$result['content_type']     = $this->response_header( $response, 'content-type' );
+				$result['signature_header'] = $this->response_header( $response, 'x-mygate-signature' );
+				$result['body']             = $body;
+				$result['body_length']      = strlen( $body );
+				$result['body_hex']         = bin2hex( substr( $body, 0, 64 ) );
+				$result['pass']             = 200 === $result['http_code'] && $body === $expected;
+				return $result;
+			}
+
+			protected function describe_selftest( array $r ) {
+				if ( ! empty( $r['error'] ) ) {
+					return array( $r['error'] );
+				}
+				$problems = array();
+				$code     = (int) $r['http_code'];
+				if ( $code >= 300 && $code < 400 ) {
+					$problems[] = 'Сайт ответил переадресацией (HTTP ' . $code . ') на ' . $r['location'] . '. Ответ должен быть сразу HTTP 200 с телом.';
+				} elseif ( 200 !== $code ) {
+					$problems[] = 'Сайт ответил HTTP ' . $code . ' вместо 200.';
+				}
+				if ( $r['body'] !== $r['expected'] ) {
+					if ( trim( $r['body'], " \t\n\r\0\x0B\xEF\xBB\xBF" ) === $r['expected'] ) {
+						$problems[] = 'Ответ правильный, но вокруг него лишние символы (пробел, перевод строки или BOM) — см. hex.';
+					} elseif ( false !== strpos( $r['body'], '<' ) ) {
+						$problems[] = 'В ответе HTML вместо «' . $r['expected'] . '».';
+					} elseif ( '' === $r['body'] ) {
+						$problems[] = 'Пустой ответ.';
+					} else {
+						$problems[] = 'Ответ «' . $r['body'] . '» вместо «' . $r['expected'] . '».';
+					}
+				}
+				if ( 'fail' === $r['signature_header'] ) {
+					$problems[] = 'Подпись не сошлась на стороне обработчика (ответ прошёл только из-за режима Soft confirm).';
+				} elseif ( '' === $r['signature_header'] && 200 === $code ) {
+					$problems[] = 'Обработчик не опознал тестовый запрос: возможно, на сайте старая версия плагина или запрос попал не в плагин.';
+				}
+				return $problems;
+			}
+
+			public function render_selftest_page() {
+				if ( ! current_user_can( 'manage_woocommerce' ) ) {
+					return;
+				}
+				$log_path = $this->get_debug_log_path();
+				$result   = null;
+				$order_id = 0;
+
+				if ( isset( $_POST['mygate_selftest_action'] ) ) {
+					check_admin_referer( 'mygate_selftest' );
+					$action   = sanitize_key( wp_unslash( $_POST['mygate_selftest_action'] ) );
+					$order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
+					if ( 'clear_log' === $action ) {
+						@file_put_contents( $log_path, '' );
+					} elseif ( in_array( $action, array( 'check', 'pay' ), true ) ) {
+						$result = $this->run_selftest( $action, $order_id );
+					}
+				}
+				if ( ! $order_id ) {
+					$ids      = wc_get_orders(
+						array(
+							'limit'          => 1,
+							'payment_method' => $this->id,
+							'orderby'        => 'date',
+							'order'          => 'DESC',
+							'return'         => 'ids',
+						)
+					);
+					$order_id = $ids ? (int) $ids[0] : 0;
+				}
+
+				$log_exists   = file_exists( $log_path );
+				$log_writable = $log_exists ? is_writable( $log_path ) : is_writable( dirname( $log_path ) );
+				$log_lines    = array();
+				if ( $log_exists ) {
+					$fh = @fopen( $log_path, 'rb' );
+					if ( $fh ) {
+						if ( filesize( $log_path ) > 65536 ) {
+							fseek( $fh, -65536, SEEK_END );
+						}
+						$chunk = (string) stream_get_contents( $fh );
+						fclose( $fh );
+						$log_lines = array_slice( array_filter( explode( "\n", $chunk ) ), -30 );
+					}
+				}
+				?>
+				<div class="wrap">
+					<h1>mygate: тест checkURL / payURL</h1>
+					<p>Тест отправляет на <code>checkURL</code> или <code>payURL</code> такой же подписанный запрос, какой по протоколу (п. 3.2.1 и 3.4) шлёт шлюз, и показывает, что сайт ответил. Заказ при этом не меняется.</p>
+					<p>checkURL: <code><?php echo esc_html( home_url( '/wc-api/' . $this->id . '_check' ) ); ?></code><br>payURL: <code><?php echo esc_html( home_url( '/wc-api/' . $this->id . '_pay' ) ); ?></code></p>
+					<form method="post">
+						<?php wp_nonce_field( 'mygate_selftest' ); ?>
+						<p><label>Номер заказа: <input type="number" min="1" name="order_id" value="<?php echo esc_attr( $order_id ? $order_id : '' ); ?>"></label></p>
+						<p>
+							<button type="submit" name="mygate_selftest_action" value="check" class="button button-primary">Тест checkURL</button>
+							<button type="submit" name="mygate_selftest_action" value="pay" class="button">Тест payURL</button>
+							<button type="submit" name="mygate_selftest_action" value="clear_log" class="button">Очистить лог</button>
+						</p>
+					</form>
+
+					<?php if ( is_array( $result ) ) : ?>
+						<?php
+						$problems = $this->describe_selftest( $result );
+						$ok       = ! empty( $result['pass'] ) && ! $problems;
+						?>
+						<div class="notice <?php echo $ok ? 'notice-success' : 'notice-error'; ?>" style="padding:12px;">
+							<p><strong><?php echo $ok ? 'Пройден: сайт ответил так, как требует протокол.' : 'Не пройден.'; ?></strong></p>
+							<?php foreach ( $problems as $problem ) : ?>
+								<p><?php echo esc_html( $problem ); ?></p>
+							<?php endforeach; ?>
+						</div>
+						<?php if ( empty( $result['error'] ) || isset( $result['url'] ) ) : ?>
+							<table class="widefat striped" style="max-width:1000px;">
+								<tbody>
+									<tr><th>Адрес</th><td><code><?php echo esc_html( $result['url'] ?? '' ); ?></code></td></tr>
+									<tr><th>Отправлено</th><td><pre style="white-space:pre-wrap;margin:0;"><?php echo esc_html( print_r( $result['fields'] ?? array(), true ) ); ?></pre></td></tr>
+									<tr><th>Строка подписи</th><td><code><?php echo esc_html( $result['base'] ?? '' ); ?></code></td></tr>
+									<tr><th>Ожидаемый ответ</th><td><code><?php echo esc_html( $result['expected'] ?? '' ); ?></code></td></tr>
+									<?php if ( isset( $result['http_code'] ) ) : ?>
+										<tr><th>HTTP-код</th><td><?php echo esc_html( (string) $result['http_code'] ); ?></td></tr>
+										<tr><th>Location</th><td><?php echo esc_html( $result['location'] ); ?></td></tr>
+										<tr><th>Content-Type</th><td><?php echo esc_html( $result['content_type'] ); ?></td></tr>
+										<tr><th>Подпись в обработчике</th><td><?php echo esc_html( $result['signature_header'] ? $result['signature_header'] : '—' ); ?></td></tr>
+										<tr><th>Ответ (<?php echo esc_html( (string) $result['body_length'] ); ?> байт)</th><td><pre style="white-space:pre-wrap;margin:0;"><?php echo esc_html( substr( $result['body'], 0, 2000 ) ); ?></pre></td></tr>
+										<tr><th>Ответ в hex (64 байта)</th><td><code><?php echo esc_html( $result['body_hex'] ); ?></code></td></tr>
+									<?php endif; ?>
+									<tr><th>Время</th><td><?php echo esc_html( (string) ( $result['elapsed_ms'] ?? '' ) ); ?> мс</td></tr>
+								</tbody>
+							</table>
+						<?php endif; ?>
+					<?php endif; ?>
+
+					<h2>Лог paycardsmv-debug.log</h2>
+					<p>Файл: <code><?php echo esc_html( $log_path ); ?></code><br>
+						Существует: <?php echo $log_exists ? 'да' : 'нет'; ?>,
+						запись возможна: <?php echo $log_writable ? 'да' : '<strong>нет</strong>'; ?></p>
+					<p>Последние записи (новые внизу). Если после реальной оплаты здесь нет записи <code>check_enter</code>, значит шлюз не обращался к checkURL этого сайта.</p>
+					<pre style="background:#fff;border:1px solid #ccd0d4;padding:10px;max-height:500px;overflow:auto;white-space:pre-wrap;"><?php echo $log_lines ? esc_html( implode( "\n", $log_lines ) ) : 'Записей нет.'; ?></pre>
+				</div>
+				<?php
 			}
 
 			public function get_pages( $title = false, $indent = true ) {
@@ -922,6 +1196,23 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 		add_filter( 'woocommerce_payment_gateways', 'add_my_gateway' );
 	}
 }
+
+add_action( 'admin_menu', 'mygate_register_selftest_page' );
+
+if ( ! function_exists( 'mygate_register_selftest_page' ) ) :
+	function mygate_register_selftest_page() {
+		add_submenu_page( 'woocommerce', 'mygate: тест', 'mygate: тест', 'manage_woocommerce', 'mygate-selftest', 'mygate_render_selftest_page' );
+	}
+
+	function mygate_render_selftest_page() {
+		$gateways = function_exists( 'WC' ) ? WC()->payment_gateways()->payment_gateways() : array();
+		if ( empty( $gateways['mygate'] ) ) {
+			echo '<div class="wrap"><p>Платёжный шлюз mygate не загружен.</p></div>';
+			return;
+		}
+		$gateways['mygate']->render_selftest_page();
+	}
+endif;
 
 add_shortcode( 'mygate_return_success', 'mygate_success_payment' );
 add_shortcode( 'mygate_return_error', 'mygate_error_payment' );
