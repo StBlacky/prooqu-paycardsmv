@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.9
+  Version: 1.2.10
   Author: StB
   Author URI:
  */
@@ -719,6 +719,12 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					)
 				);
 
+				// Gateway cabinets have had checkURL and payURL swapped; route by payload, not by endpoint.
+				if ( isset( $_POST['opertype'] ) && ! isset( $_POST['payamount'] ) ) {
+					$this->write_debug_log( 'pay_url_got_check_request', array( 'order' => isset( $_POST['number'] ) ? $_POST['number'] : '' ) );
+					$this->check_order();
+				}
+
 				if ( ! ( isset( $_POST['number'] ) && isset( $_POST['transID'] ) && isset( $_POST['payamount'] ) ) ) {
 					error_log( 'Unknown request for pay: ' . print_r( $_POST, true ) );
 					$this->write_debug_log( 'pay_unknown', array( 'post' => $_POST ) );
@@ -819,6 +825,11 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 						'post' => $_POST,
 					)
 				);
+
+				if ( ! isset( $_POST['opertype'] ) && isset( $_POST['payamount'] ) ) {
+					$this->write_debug_log( 'check_url_got_pay_request', array( 'order' => isset( $_POST['number'] ) ? $_POST['number'] : '' ) );
+					$this->paid_order();
+				}
 
 				if ( ! (
 					isset( $_POST['number'] ) &&
