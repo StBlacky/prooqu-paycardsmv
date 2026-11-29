@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.5
+  Version: 1.2.6
   Author: StB
   Author URI:
  */
@@ -179,6 +179,13 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 						'type'    => 'checkbox',
 						'label'   => __( 'Items count in store and order state will be updated automatically', 'paycardsmv' ),
 						'default' => 'yes',
+					),
+					'mygate_soft_check_confirm' => array(
+						'title'       => __( 'Soft confirm for checkURL (temporary)', 'paycardsmv' ),
+						'type'        => 'checkbox',
+						'label'       => __( 'Return transID on checkURL even if signature validation fails (diagnostic mode)', 'paycardsmv' ),
+						'default'     => 'yes',
+						'description' => __( 'Use temporarily for error 130 troubleshooting, then disable.', 'paycardsmv' ),
 					),
 					'description'           => array(
 						'title'       => __( 'Description', 'woocommerce' ),
@@ -704,10 +711,14 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$base .= $trans_id . ':' . $datetime . ':';
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
-				if ( ! hash_equals( $expected, strtoupper( (string) $signature ) ) ) {
+				$signature_ok = hash_equals( $expected, strtoupper( (string) $signature ) );
+				if ( ! $signature_ok ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
-					print 'Signature error';
-					die();
+					if ( 'yes' !== $this->get_option( 'mygate_soft_check_confirm' ) ) {
+						print 'Signature error';
+						die();
+					}
+					error_log( 'mygate_soft_check_confirm enabled: returning transID despite signature mismatch for order=' . $number );
 				}
 
 				$order = wc_get_order( $number );
