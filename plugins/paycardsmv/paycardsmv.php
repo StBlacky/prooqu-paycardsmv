@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.1
+  Version: 1.2.2
   Author: StB
   Author URI:
  */
@@ -204,17 +204,6 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 			}
 
 			/**
-			 * Normalize gateway URL: …/api/payment/start → …/api/payment/init
-			 */
-			protected function normalize_init_url( $url ) {
-				$url = trim( (string) $url );
-				if ( preg_match( '#/api/payment/start/?$#i', $url ) ) {
-					$url = preg_replace( '#/api/payment/start/?$#i', '/api/payment/init', $url );
-				}
-				return $url;
-			}
-
-			/**
 			 * Parse HTML error page from gateway (when JSON is not returned).
 			 */
 			protected function parse_gateway_html_error( $raw ) {
@@ -412,18 +401,10 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					$init_url = $this->get_option( 'mygate_paymenturl' );
 				}
 
-				$init_url = $this->normalize_init_url( $init_url );
+				$init_url = trim( (string) $init_url );
 
 				if ( ! $init_url || ! $account || ! $key1 || ! $key2 ) {
 					wp_die( esc_html__( 'Payment gateway is not configured', 'paycardsmv' ), 500 );
-				}
-
-				// Local payment-form accept.php is HTML, not Universal API JSON.
-				if ( false !== stripos( $init_url, '/payment-form/' ) || false !== stripos( $init_url, 'accept.php' ) ) {
-					wp_die(
-						esc_html__( 'Wrong payment URL in mygate settings. Set the real gateway URL ending with /api/payment/init (not /payment-form/accept.php).', 'paycardsmv' ),
-						400
-					);
 				}
 
 				$ip_address       = $this->get_client_ip();
