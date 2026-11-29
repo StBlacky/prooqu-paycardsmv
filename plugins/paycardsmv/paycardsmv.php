@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.3
+  Version: 1.2.4
   Author: StB
   Author URI:
  */
@@ -222,6 +222,13 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					return trim( $error_code . ' ' . $err_text );
 				}
 				return $err_text;
+			}
+
+			/**
+			 * Short fingerprint to correlate keys without logging secrets.
+			 */
+			protected function key_fingerprint( $key1, $key2 ) {
+				return substr( hash( 'sha256', (string) $key1 . '|' . (string) $key2 ), 0, 12 );
 			}
 
 			/**
@@ -448,6 +455,18 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$last_raw        = '';
 				$last_http_code  = 0;
 
+				$key_fp = $this->key_fingerprint( $key1, $key2 );
+				error_log(
+					'mygate init begin order=' . $number .
+					' method=' . $pay_method .
+					' init_url=' . $init_url .
+					' amount=' . $amount_fmt .
+					' amountcurr=' . $amountcurr .
+					' currency=' . $currency .
+					' account=' . $account .
+					' key_fp=' . $key_fp
+				);
+
 				foreach ( $variants as $variant ) {
 					$sig_base  = $amount_fmt . ':' . $amountcurr . ':' . $currency . ':' . $number . ':' . $variant['signed'] . ':' . $trtype . ':' . $account . ':';
 					$signature = $this->make_signature( $sig_base, $key1, $key2 );
@@ -476,6 +495,13 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					}
 
 					$body     = $this->build_form_body( $post );
+					error_log(
+						'mygate init try order=' . $number .
+						' variant=' . $variant['label'] .
+						' sign_base=' . $sig_base .
+						' signature=' . $signature
+					);
+
 					$response = wp_remote_post(
 						$init_url,
 						array(
@@ -498,6 +524,12 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					$code = (int) wp_remote_retrieve_response_code( $response );
 					$raw  = (string) wp_remote_retrieve_body( $response );
 					$data = json_decode( $raw, true );
+					error_log(
+						'mygate init response order=' . $number .
+						' variant=' . $variant['label'] .
+						' http=' . $code .
+						' raw=' . substr( $raw, 0, 2000 )
+					);
 
 					if ( ! is_array( $data ) ) {
 						$html_err = $this->parse_gateway_html_error( $raw );
