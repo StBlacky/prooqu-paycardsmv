@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.6
+  Version: 1.2.7
   Author: StB
   Author URI:
  */
@@ -240,6 +240,16 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 
 			protected function is_screen_debug_enabled() {
 				return 'yes' === $this->get_option( 'mygate_debug_screen' );
+			}
+
+			protected function respond_plain( $text ) {
+				@ini_set( 'display_errors', '0' );
+				while ( ob_get_level() > 0 ) {
+					ob_end_clean();
+				}
+				header( 'Content-Type: text/plain; charset=UTF-8' );
+				echo (string) $text;
+				exit;
 			}
 
 			/**
@@ -675,8 +685,7 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 
 				if ( ! ( isset( $_POST['number'] ) && isset( $_POST['transID'] ) && isset( $_POST['payamount'] ) ) ) {
 					error_log( 'Unknown request for pay: ' . print_r( $_POST, true ) );
-					print "Unknown request for pay\n";
-					die();
+					$this->respond_plain( 'Unknown request for pay' );
 				}
 
 				$amount        = isset( $_POST['amount'] ) ? wp_unslash( $_POST['amount'] ) : '';
@@ -711,27 +720,20 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$base .= $trans_id . ':' . $datetime . ':';
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
-				$signature_ok = hash_equals( $expected, strtoupper( (string) $signature ) );
-				if ( ! $signature_ok ) {
+				if ( ! hash_equals( $expected, strtoupper( (string) $signature ) ) ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
-					if ( 'yes' !== $this->get_option( 'mygate_soft_check_confirm' ) ) {
-						print 'Signature error';
-						die();
-					}
-					error_log( 'mygate_soft_check_confirm enabled: returning transID despite signature mismatch for order=' . $number );
+					$this->respond_plain( 'Signature error' );
 				}
 
 				$order = wc_get_order( $number );
 				if ( ! $order ) {
-					print 'Error. Order number=' . $number . ' not found';
-					die();
+					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
 				}
 
 				$prev_trans_id = $order->get_meta( '_transID' );
 				if ( (string) $trans_id !== (string) $prev_trans_id ) {
 					error_log( 'Error in transID. Previously set transID=' . $prev_trans_id . ' got ' . $trans_id );
-					print 'Error. Previously set transID=' . $prev_trans_id . ' got ' . $trans_id;
-					die();
+					$this->respond_plain( 'Error. Previously set transID=' . $prev_trans_id . ' got ' . $trans_id );
 				}
 
 				$order->update_meta_data( 'Paid_amount', $payamount );
@@ -742,8 +744,7 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				}
 				$order->save();
 				error_log( 'Order number=' . $number . ' OK. Paid ' . $payamount );
-				print 'OK';
-				die();
+				$this->respond_plain( 'OK' );
 			}
 
 			/**
@@ -758,13 +759,11 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					isset( $_POST['datetime'] ) &&
 					isset( $_POST['opertype'] )
 				) ) {
-					print "Unknown request for check\n";
-					die();
+					$this->respond_plain( 'Unknown request for check' );
 				}
 
 				if ( 'pay' !== $_POST['opertype'] ) {
-					print "Unknown request for check\n";
-					die();
+					$this->respond_plain( 'Unknown request for check' );
 				}
 
 				$amount      = isset( $_POST['amount'] ) ? wp_unslash( $_POST['amount'] ) : '';
@@ -794,17 +793,19 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$base .= $trans_id . ':' . $datetime . ':';
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
-				if ( ! hash_equals( $expected, strtoupper( (string) $signature ) ) ) {
+				$signature_ok = hash_equals( $expected, strtoupper( (string) $signature ) );
+				if ( ! $signature_ok ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
-					print 'Signature error';
-					die();
+					if ( 'yes' !== $this->get_option( 'mygate_soft_check_confirm' ) ) {
+						$this->respond_plain( 'Signature error' );
+					}
+					error_log( 'mygate_soft_check_confirm enabled: returning transID despite signature mismatch for order=' . $number );
 				}
 
 				$order = wc_get_order( $number );
 				if ( ! $order ) {
-					print 'Error. Order number=' . $number . ' not found';
 					error_log( 'Error. Order number=' . $number . ' not found' );
-					die();
+					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
 				}
 
 				$order->update_meta_data( '_transID', $trans_id );
@@ -812,8 +813,7 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$order->update_status( 'pending', __( 'Order directed to payment gateway', 'paycardsmv' ) );
 				$order->save();
 				error_log( 'OK. Order number=' . $number . ' got ' . $trans_id );
-				print $trans_id;
-				die();
+				$this->respond_plain( $trans_id );
 			}
 
 			public function get_pages( $title = false, $indent = true ) {
