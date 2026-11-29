@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.4
+  Version: 1.2.5
   Author: StB
   Author URI:
  */
@@ -229,6 +229,10 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 			 */
 			protected function key_fingerprint( $key1, $key2 ) {
 				return substr( hash( 'sha256', (string) $key1 . '|' . (string) $key2 ), 0, 12 );
+			}
+
+			protected function is_screen_debug_enabled() {
+				return 'yes' === $this->get_option( 'mygate_debug_screen' );
 			}
 
 			/**
@@ -576,16 +580,39 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				}
 
 				if ( '' === $last_error_text && '' === $last_error_code && '' !== $last_raw ) {
-					wp_die(
-						esc_html__( 'Payment gateway returned an invalid response. Check that mygate URL is …/api/payment/init (HTTP ', 'paycardsmv' ) . $last_http_code . ').',
-						502
-					);
+					$message = esc_html__( 'Payment gateway returned an invalid response. Check that mygate URL is …/api/payment/init (HTTP ', 'paycardsmv' ) . $last_http_code . ').';
+					if ( $this->is_screen_debug_enabled() ) {
+						$message .= '<hr><pre style="white-space:pre-wrap;max-width:980px;">'
+							. 'order=' . esc_html( $number ) . "\n"
+							. 'init_url=' . esc_html( $init_url ) . "\n"
+							. 'amount=' . esc_html( $amount_fmt ) . ' ' . esc_html( (string) $amountcurr ) . "\n"
+							. 'currency=' . esc_html( (string) $currency ) . "\n"
+							. 'account=' . esc_html( (string) $account ) . "\n"
+							. 'key_fp=' . esc_html( $key_fp ) . "\n"
+							. 'raw=' . esc_html( substr( (string) $last_raw, 0, 1200 ) )
+							. '</pre>';
+					}
+					wp_die( $message, 502 );
 				}
 
 				if ( '' === $last_error_text ) {
 					$last_error_text = __( 'Payment init failed', 'paycardsmv' );
 				}
-				wp_die( esc_html( trim( $last_error_code . ' ' . $last_error_text ) ), 400 );
+				$message = esc_html( trim( $last_error_code . ' ' . $last_error_text ) );
+				if ( $this->is_screen_debug_enabled() ) {
+					$message .= '<hr><pre style="white-space:pre-wrap;max-width:980px;">'
+						. 'order=' . esc_html( $number ) . "\n"
+						. 'init_url=' . esc_html( $init_url ) . "\n"
+						. 'amount=' . esc_html( $amount_fmt ) . ' ' . esc_html( (string) $amountcurr ) . "\n"
+						. 'currency=' . esc_html( (string) $currency ) . "\n"
+						. 'account=' . esc_html( (string) $account ) . "\n"
+						. 'key_fp=' . esc_html( $key_fp ) . "\n"
+						. 'last_error_code=' . esc_html( (string) $last_error_code ) . "\n"
+						. 'last_error_text=' . esc_html( (string) $last_error_text ) . "\n"
+						. 'tip=Compare amountcurr/currency/account/keys with gateway test cabinet'
+						. '</pre>';
+				}
+				wp_die( $message, 400 );
 			}
 
 			protected function get_client_ip() {
