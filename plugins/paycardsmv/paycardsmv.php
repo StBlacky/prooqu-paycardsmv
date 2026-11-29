@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.7
+  Version: 1.2.8
   Author: StB
   Author URI:
  */
@@ -250,6 +250,26 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				header( 'Content-Type: text/plain; charset=UTF-8' );
 				echo (string) $text;
 				exit;
+			}
+
+			protected function get_debug_log_path() {
+				if ( function_exists( 'wp_upload_dir' ) ) {
+					$upload_dir = wp_upload_dir();
+					if ( ! empty( $upload_dir['basedir'] ) ) {
+						return trailingslashit( $upload_dir['basedir'] ) . 'paycardsmv-debug.log';
+					}
+				}
+				return trailingslashit( WP_CONTENT_DIR ) . 'paycardsmv-debug.log';
+			}
+
+			protected function write_debug_log( $tag, array $data ) {
+				$path = $this->get_debug_log_path();
+				$line = array(
+					'time' => gmdate( 'c' ),
+					'tag'  => $tag,
+					'data' => $data,
+				);
+				@file_put_contents( $path, wp_json_encode( $line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) . PHP_EOL, FILE_APPEND );
 			}
 
 			/**
@@ -682,9 +702,19 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 			 */
 			public function paid_order() {
 				header( 'HTTP/1.1 200 OK' );
+				$this->write_debug_log(
+					'pay_enter',
+					array(
+						'request_uri' => isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '',
+						'content_type' => isset( $_SERVER['CONTENT_TYPE'] ) ? (string) $_SERVER['CONTENT_TYPE'] : '',
+						'remote_addr' => isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '',
+						'post' => $_POST,
+					)
+				);
 
 				if ( ! ( isset( $_POST['number'] ) && isset( $_POST['transID'] ) && isset( $_POST['payamount'] ) ) ) {
 					error_log( 'Unknown request for pay: ' . print_r( $_POST, true ) );
+					$this->write_debug_log( 'pay_unknown', array( 'post' => $_POST ) );
 					$this->respond_plain( 'Unknown request for pay' );
 				}
 
@@ -720,19 +750,31 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$base .= $trans_id . ':' . $datetime . ':';
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
+				$this->write_debug_log(
+					'pay_signature',
+					array(
+						'order' => $number,
+						'base' => $base,
+						'expected' => $expected,
+						'given' => strtoupper( (string) $signature ),
+					)
+				);
 				if ( ! hash_equals( $expected, strtoupper( (string) $signature ) ) ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
+					$this->write_debug_log( 'pay_signature_error', array( 'order' => $number ) );
 					$this->respond_plain( 'Signature error' );
 				}
 
 				$order = wc_get_order( $number );
 				if ( ! $order ) {
+					$this->write_debug_log( 'pay_order_missing', array( 'order' => $number ) );
 					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
 				}
 
 				$prev_trans_id = $order->get_meta( '_transID' );
 				if ( (string) $trans_id !== (string) $prev_trans_id ) {
 					error_log( 'Error in transID. Previously set transID=' . $prev_trans_id . ' got ' . $trans_id );
+					$this->write_debug_log( 'pay_transid_mismatch', array( 'order' => $number, 'saved' => $prev_trans_id, 'given' => $trans_id ) );
 					$this->respond_plain( 'Error. Previously set transID=' . $prev_trans_id . ' got ' . $trans_id );
 				}
 
@@ -744,6 +786,7 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				}
 				$order->save();
 				error_log( 'Order number=' . $number . ' OK. Paid ' . $payamount );
+				$this->write_debug_log( 'pay_ok', array( 'order' => $number, 'response' => 'OK', 'response_length' => 2 ) );
 				$this->respond_plain( 'OK' );
 			}
 
@@ -752,6 +795,15 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 			 */
 			public function check_order() {
 				header( 'HTTP/1.1 200 OK' );
+				$this->write_debug_log(
+					'check_enter',
+					array(
+						'request_uri' => isset( $_SERVER['REQUEST_URI'] ) ? (string) $_SERVER['REQUEST_URI'] : '',
+						'content_type' => isset( $_SERVER['CONTENT_TYPE'] ) ? (string) $_SERVER['CONTENT_TYPE'] : '',
+						'remote_addr' => isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : '',
+						'post' => $_POST,
+					)
+				);
 
 				if ( ! (
 					isset( $_POST['number'] ) &&
@@ -759,10 +811,12 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					isset( $_POST['datetime'] ) &&
 					isset( $_POST['opertype'] )
 				) ) {
+					$this->write_debug_log( 'check_unknown', array( 'post' => $_POST ) );
 					$this->respond_plain( 'Unknown request for check' );
 				}
 
 				if ( 'pay' !== $_POST['opertype'] ) {
+					$this->write_debug_log( 'check_wrong_opertype', array( 'opertype' => $_POST['opertype'] ) );
 					$this->respond_plain( 'Unknown request for check' );
 				}
 
@@ -794,17 +848,31 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 
 				$expected = $this->make_signature( $base, $key1, $key2 );
 				$signature_ok = hash_equals( $expected, strtoupper( (string) $signature ) );
+				$this->write_debug_log(
+					'check_signature',
+					array(
+						'order' => $number,
+						'base' => $base,
+						'expected' => $expected,
+						'given' => strtoupper( (string) $signature ),
+						'signature_ok' => $signature_ok,
+						'soft_confirm' => $this->get_option( 'mygate_soft_check_confirm' ),
+					)
+				);
 				if ( ! $signature_ok ) {
 					error_log( "Error in signature =\n$base\n$signature\n" . print_r( $_POST, true ) );
 					if ( 'yes' !== $this->get_option( 'mygate_soft_check_confirm' ) ) {
+						$this->write_debug_log( 'check_signature_error', array( 'order' => $number ) );
 						$this->respond_plain( 'Signature error' );
 					}
 					error_log( 'mygate_soft_check_confirm enabled: returning transID despite signature mismatch for order=' . $number );
+					$this->write_debug_log( 'check_signature_soft_confirm', array( 'order' => $number, 'transID' => $trans_id ) );
 				}
 
 				$order = wc_get_order( $number );
 				if ( ! $order ) {
 					error_log( 'Error. Order number=' . $number . ' not found' );
+					$this->write_debug_log( 'check_order_missing', array( 'order' => $number ) );
 					$this->respond_plain( 'Error. Order number=' . $number . ' not found' );
 				}
 
@@ -813,6 +881,15 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				$order->update_status( 'pending', __( 'Order directed to payment gateway', 'paycardsmv' ) );
 				$order->save();
 				error_log( 'OK. Order number=' . $number . ' got ' . $trans_id );
+				$this->write_debug_log(
+					'check_ok',
+					array(
+						'order' => $number,
+						'transID' => $trans_id,
+						'response' => (string) $trans_id,
+						'response_length' => strlen( (string) $trans_id ),
+					)
+				);
 				$this->respond_plain( $trans_id );
 			}
 
