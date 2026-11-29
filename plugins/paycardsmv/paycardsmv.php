@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI:
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.2.2
+  Version: 1.2.3
   Author: StB
   Author URI:
  */
@@ -419,109 +419,141 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				}
 				$browser_language = trim( strtok( $accept_language, ',;' ) );
 
-				// Signature: description MUST be urlencode()'d; body sends plain description.
-				$description_signed = urlencode( $descr );
-				$sig_base           = $amount_fmt . ':' . $amountcurr . ':' . $currency . ':' . $number . ':' . $description_signed . ':' . $trtype . ':' . $account . ':';
-				$signature          = $this->make_signature( $sig_base, $key1, $key2 );
-
-				$post = array(
-					'amount'          => $amount_fmt,
-					'amountcurr'      => (string) $amountcurr,
-					'currency'        => (string) $currency,
-					'number'          => $number,
-					'description'     => $descr,
-					'trtype'          => $trtype,
-					'account'         => (string) $account,
-					'user_id'         => $user_id,
-					'email'           => $email,
-					'phone'           => $phone,
-					'ip_address'      => $ip_address,
-					'user_agent'      => $user_agent,
-					'accept_language' => $accept_language,
-					'devicedata'      => array(
-						'browserAcceptHeader'      => $browser_accept,
-						'browserIP'                => $ip_address,
-						'browserJavaEnabled'       => 'false',
-						'browserJavascriptEnabled' => 'true',
-						'browserLanguage'          => $browser_language ? $browser_language : 'ru',
-						'browserColorDepth'        => '24',
-						'browserScreenHeight'      => '1080',
-						'browserScreenWidth'       => '1920',
-						'browserTZ'                => '-300',
-						'browserTZName'            => 'Asia/Almaty',
-						'browserUserAgent'         => $user_agent,
-						'challengeWindowSize'      => '05',
-						'challengeWindowWidth'     => '1920',
-						'challengeWindowHeight'    => '1080',
-					),
-					'signature'       => $signature,
+				$devicedata = array(
+					'browserAcceptHeader'      => $browser_accept,
+					'browserIP'                => $ip_address,
+					'browserJavaEnabled'       => 'false',
+					'browserJavascriptEnabled' => 'true',
+					'browserLanguage'          => $browser_language ? $browser_language : 'ru',
+					'browserColorDepth'        => '24',
+					'browserScreenHeight'      => '1080',
+					'browserScreenWidth'       => '1920',
+					'browserTZ'                => '-300',
+					'browserTZName'            => 'Asia/Almaty',
+					'browserUserAgent'         => $user_agent,
+					'challengeWindowSize'      => '05',
+					'challengeWindowWidth'     => '1920',
+					'challengeWindowHeight'    => '1080',
 				);
 
-				$lang = get_option( 'WPLANG' );
-				if ( ! ( 'ru' === $lang || 'ru_RU' === $lang ) ) {
-					$post['lang'] = 'en';
-				}
-
-				$body     = $this->build_form_body( $post );
-				$response = wp_remote_post(
-					$init_url,
-					array(
-						'timeout'     => 45,
-						'redirection' => 0,
-						'headers'     => array(
-							'Content-Type'    => 'application/x-www-form-urlencoded',
-							'Accept-Language' => $accept_language,
-							'User-Agent'      => $user_agent,
-						),
-						'body'        => $body,
-					)
+				// Some gateways validate description differently; try safe variants for code 112.
+				$variants = array(
+					array( 'signed' => urlencode( $descr ), 'body' => $descr, 'label' => 'signed=urlencode, body=plain' ),
+					array( 'signed' => $descr, 'body' => $descr, 'label' => 'signed=plain, body=plain' ),
+					array( 'signed' => urlencode( $descr ), 'body' => urlencode( $descr ), 'label' => 'signed=urlencode, body=urlencode' ),
 				);
 
-				if ( is_wp_error( $response ) ) {
-					error_log( 'mygate payment/init transport error: ' . $response->get_error_message() );
-					wp_die( esc_html__( 'Payment gateway connection error', 'paycardsmv' ), 502 );
-				}
+				$last_error_text = '';
+				$last_error_code = '';
+				$last_raw        = '';
+				$last_http_code  = 0;
 
-				$code = (int) wp_remote_retrieve_response_code( $response );
-				$raw  = (string) wp_remote_retrieve_body( $response );
-				$data = json_decode( $raw, true );
+				foreach ( $variants as $variant ) {
+					$sig_base  = $amount_fmt . ':' . $amountcurr . ':' . $currency . ':' . $number . ':' . $variant['signed'] . ':' . $trtype . ':' . $account . ':';
+					$signature = $this->make_signature( $sig_base, $key1, $key2 );
 
-				if ( ! is_array( $data ) ) {
-					$html_err = $this->parse_gateway_html_error( $raw );
-					error_log( 'mygate payment/init bad response HTTP ' . $code . ' url=' . $init_url . ' body=' . substr( $raw, 0, 2000 ) );
-					if ( $html_err ) {
-						wp_die( esc_html( $html_err ), 400 );
+					$post = array(
+						'amount'          => $amount_fmt,
+						'amountcurr'      => (string) $amountcurr,
+						'currency'        => (string) $currency,
+						'number'          => $number,
+						'description'     => $variant['body'],
+						'trtype'          => $trtype,
+						'account'         => (string) $account,
+						'user_id'         => $user_id,
+						'email'           => $email,
+						'phone'           => $phone,
+						'ip_address'      => $ip_address,
+						'user_agent'      => $user_agent,
+						'accept_language' => $accept_language,
+						'devicedata'      => $devicedata,
+						'signature'       => $signature,
+					);
+
+					$lang = get_option( 'WPLANG' );
+					if ( ! ( 'ru' === $lang || 'ru_RU' === $lang ) ) {
+						$post['lang'] = 'en';
 					}
+
+					$body     = $this->build_form_body( $post );
+					$response = wp_remote_post(
+						$init_url,
+						array(
+							'timeout'     => 45,
+							'redirection' => 0,
+							'headers'     => array(
+								'Content-Type'    => 'application/x-www-form-urlencoded',
+								'Accept-Language' => $accept_language,
+								'User-Agent'      => $user_agent,
+							),
+							'body'        => $body,
+						)
+					);
+
+					if ( is_wp_error( $response ) ) {
+						error_log( 'mygate payment/init transport error: ' . $response->get_error_message() );
+						wp_die( esc_html__( 'Payment gateway connection error', 'paycardsmv' ), 502 );
+					}
+
+					$code = (int) wp_remote_retrieve_response_code( $response );
+					$raw  = (string) wp_remote_retrieve_body( $response );
+					$data = json_decode( $raw, true );
+
+					if ( ! is_array( $data ) ) {
+						$html_err = $this->parse_gateway_html_error( $raw );
+						error_log( 'mygate payment/init bad response HTTP ' . $code . ' variant=' . $variant['label'] . ' url=' . $init_url . ' body=' . substr( $raw, 0, 2000 ) );
+						if ( $html_err ) {
+							wp_die( esc_html( $html_err ), 400 );
+						}
+						$last_raw       = $raw;
+						$last_http_code = $code;
+						break;
+					}
+
+					$status = strtolower( trim( (string) ( $data['status'] ?? '' ) ) );
+					if ( 'wait' === $status && ! empty( $data['redirect_url'] ) && preg_match( '#^https://#i', $data['redirect_url'] ) ) {
+						if ( ! empty( $data['transID'] ) ) {
+							$order->update_meta_data( '_transID', sanitize_text_field( $data['transID'] ) );
+							$order->update_status( 'pending', __( 'Order directed to payment gateway', 'paycardsmv' ) );
+							$order->save();
+						}
+						wp_redirect( esc_url_raw( $data['redirect_url'] ) );
+						exit;
+					}
+
+					$errortext = isset( $data['errortext'] ) ? (string) $data['errortext'] : '';
+					if ( $errortext && false !== strpos( $errortext, '%' ) ) {
+						$decoded = urldecode( $errortext );
+						if ( $decoded ) {
+							$errortext = $decoded;
+						}
+					}
+					$errorcode = isset( $data['errorcode'] ) ? (string) $data['errorcode'] : '';
+					error_log( 'mygate payment/init error variant=' . $variant['label'] . ' response=' . $raw );
+
+					$last_error_text = $errortext;
+					$last_error_code = $errorcode;
+					$last_raw        = $raw;
+					$last_http_code  = $code;
+
+					// Retry only on signature mismatch.
+					if ( '112' === $errorcode ) {
+						continue;
+					}
+					break;
+				}
+
+				if ( '' === $last_error_text && '' === $last_error_code && '' !== $last_raw ) {
 					wp_die(
-						esc_html__( 'Payment gateway returned an invalid response. Check that mygate URL is …/api/payment/init (HTTP ', 'paycardsmv' ) . $code . ').',
+						esc_html__( 'Payment gateway returned an invalid response. Check that mygate URL is …/api/payment/init (HTTP ', 'paycardsmv' ) . $last_http_code . ').',
 						502
 					);
 				}
 
-				$status = strtolower( trim( (string) ( $data['status'] ?? '' ) ) );
-				if ( 'wait' === $status && ! empty( $data['redirect_url'] ) && preg_match( '#^https://#i', $data['redirect_url'] ) ) {
-					if ( ! empty( $data['transID'] ) ) {
-						$order->update_meta_data( '_transID', sanitize_text_field( $data['transID'] ) );
-						$order->update_status( 'pending', __( 'Order directed to payment gateway', 'paycardsmv' ) );
-						$order->save();
-					}
-					wp_redirect( esc_url_raw( $data['redirect_url'] ) );
-					exit;
+				if ( '' === $last_error_text ) {
+					$last_error_text = __( 'Payment init failed', 'paycardsmv' );
 				}
-
-				$errortext = isset( $data['errortext'] ) ? (string) $data['errortext'] : '';
-				if ( $errortext && false !== strpos( $errortext, '%' ) ) {
-					$decoded = urldecode( $errortext );
-					if ( $decoded ) {
-						$errortext = $decoded;
-					}
-				}
-				if ( '' === $errortext ) {
-					$errortext = __( 'Payment init failed', 'paycardsmv' );
-				}
-				$errorcode = isset( $data['errorcode'] ) ? (string) $data['errorcode'] : '';
-				error_log( 'mygate payment/init error: ' . $raw );
-				wp_die( esc_html( trim( $errorcode . ' ' . $errortext ) ), 400 );
+				wp_die( esc_html( trim( $last_error_code . ' ' . $last_error_text ) ), 400 );
 			}
 
 			protected function get_client_ip() {
