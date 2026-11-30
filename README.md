@@ -6,7 +6,7 @@
 
 | Папка | Назначение | Версия в архиве |
 |-------|------------|-----------------|
-| `plugins/paycardsmv` | WooCommerce-шлюз оплаты картой / СБП (APPEX Universal API: `payment/init`, HMAC-SHA256), мультивалюта KZT/EUR/USD/RUB | 1.2.0 |
+| `plugins/paycardsmv` | WooCommerce-шлюз оплаты картой / СБП (APPEX Universal API: `payment/init`, HMAC-SHA256), мультивалюта KZT/EUR/USD/RUB | 1.3.0 |
 | `plugins/learnpress-woo-payment` | Аддон ThimPress: покупка курсов LearnPress через WooCommerce | 4.1.4 |
 
 Секреты шлюза (`secret_1_*`, `secret_2_*`, URL gateway, счета) хранятся в настройках WooCommerce на сервере, **не** в файлах репозитория.
@@ -25,7 +25,10 @@ Purchase code аддона LearnPress Woo Payment в git **не** кладётс
    - checkURL: `https://prooqu.kz/wc-api/mygate_check`
    - payURL: `https://prooqu.kz/wc-api/mygate_pay`
    - start (внутренний): `https://prooqu.kz/wc-api/mygate_start`
-6. На странице возврата с оплаты должны стоять шорткоды `mygate_return_success` и `mygate_return_error`.
+6. Страница возврата (backURL, на проде `https://prooqu.kz/rezult/`) — обычная страница WordPress с шорткодами `[mygate_return_success]` и `[mygate_return_error]`. Эти три адреса прописываются в кабинете шлюза отдельно для тестового и боевого аккаунта.
+7. Способ оплаты (карта / СБП) выбирается на странице оформления заказа; СБП показывается только для RUB и при заполненных `account_SBP` и ключах SBP.
+8. Переводы: `plugins/paycardsmv/languages/paycardsmv-ru_RU.po`, редактируются через Loco Translate (после правки — «Сохранить», Loco соберёт `.mo`).
+9. Диагностика: **WooCommerce → mygate: тест** (тест checkURL/payURL и лог). Лог пишется только при включённом «Режиме отладки» в настройках шлюза.
 
 ## Как работаем с Git
 
