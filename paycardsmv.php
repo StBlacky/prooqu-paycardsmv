@@ -1,13 +1,15 @@
 <?php
 /*
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
-  Plugin URI:
+  Plugin URI: https://github.com/StBlacky/prooqu-paycardsmv
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.3.0
+  Version: 1.3.1
   Author: StB
   Author URI:
   Text Domain: paycardsmv
   Domain Path: /languages
+  GitHub Plugin URI: https://github.com/StBlacky/prooqu-paycardsmv
+  Primary Branch: main
  */
 
 add_action( 'init', 'mygate_load_textdomain' );

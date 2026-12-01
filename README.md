@@ -1,46 +1,42 @@
-# Prooqu.kz — кастомные WordPress-плагины
+# paycardsmv — платёжный шлюз для prooqu.kz
 
-Исходники плагинов для маркетплейса курсов [prooqu.kz](https://prooqu.kz/) (LearnPress + WooCommerce).
+Плагин WooCommerce для оплаты картой и через СБП по APPEX Universal API (`payment/init`, HMAC-SHA256) на маркетплейсе курсов [prooqu.kz](https://prooqu.kz/) (LearnPress + WooCommerce). Мультивалюта KZT/EUR/USD/RUB.
 
-## Плагины
+Корень репозитория — это и есть плагин: на сервере он лежит в `wp-content/plugins/paycardsmv/`, главный файл `paycardsmv.php`. Обновляется через [Git Updater](https://git-updater.com/).
 
-| Папка | Назначение | Версия в архиве |
-|-------|------------|-----------------|
-| `plugins/paycardsmv` | WooCommerce-шлюз оплаты картой / СБП (APPEX Universal API: `payment/init`, HMAC-SHA256), мультивалюта KZT/EUR/USD/RUB | 1.3.0 |
-| `plugins/learnpress-woo-payment` | Аддон ThimPress: покупка курсов LearnPress через WooCommerce | 4.1.4 |
-
-Секреты шлюза (`secret_1_*`, `secret_2_*`, URL gateway, счета) хранятся в настройках WooCommerce на сервере, **не** в файлах репозитория.
-
-Purchase code аддона LearnPress Woo Payment в git **не** кладётся (см. `.gitignore`). На проде он остаётся в `wp-content/plugins/learnpress-woo-payment/purchase-code.txt`.
-
-## Установка на сервер
-
-1. Скопируйте папки в `wp-content/plugins/`:
-   - `paycardsmv`
-   - `learnpress-woo-payment`
-2. В админке WordPress активируйте оба плагина (нужны LearnPress и WooCommerce).
-3. **WooCommerce → Settings → Payments → mygate** — URL должен быть `…/api/payment/init` (не `payment/start`). Счета и секреты — из ЛК шлюза.
-4. На checkout обязательны **email и phone** в биллинге (иначе шлюз отвечает `311`).
-5. Callback URL (показывает сам плагин в настройках):
-   - checkURL: `https://prooqu.kz/wc-api/mygate_check`
-   - payURL: `https://prooqu.kz/wc-api/mygate_pay`
-   - start (внутренний): `https://prooqu.kz/wc-api/mygate_start`
-6. Страница возврата (backURL, на проде `https://prooqu.kz/rezult/`) — обычная страница WordPress с шорткодами `[mygate_return_success]` и `[mygate_return_error]`. Эти три адреса прописываются в кабинете шлюза отдельно для тестового и боевого аккаунта.
-7. Способ оплаты (карта / СБП) выбирается на странице оформления заказа; СБП показывается только для RUB и при заполненных `account_SBP` и ключах SBP.
-8. Переводы: `plugins/paycardsmv/languages/paycardsmv-ru_RU.po`, редактируются через Loco Translate (после правки — «Сохранить», Loco соберёт `.mo`).
-9. Диагностика: **WooCommerce → mygate: тест** (тест checkURL/payURL и лог). Лог пишется только при включённом «Режиме отладки» в настройках шлюза.
-
-## Как работаем с Git
-
-1. Правки делаем в этом репозитории.
-2. После ревью копируем обновлённую папку плагина на прод (FTP/SFTP/SSH) **поверх** существующей.
-3. Перед деплоем — бэкап текущей папки плагина на сервере.
-4. Ядро WordPress, LearnPress и WooCommerce сюда не коммитим — обновляются через админку WP.
+Секреты шлюза (`secret_1_*`, `secret_2_*`, URL шлюза, счета) хранятся в настройках WooCommerce на сервере (опция `woocommerce_mygate_settings`), **не** в репозитории, и не зависят от папки плагина.
 
 ## Структура
 
 ```text
-plugins/
-  paycardsmv/                 # ваш платёжный шлюз
-  learnpress-woo-payment/     # интеграция LP ↔ Woo
+paycardsmv.php                  # плагин
+languages/paycardsmv-ru_RU.po   # русский перевод (Loco Translate)
+paymentsvm.png
+.github/workflows/release.yml   # тег + релиз с paycardsmv.zip на каждую новую версию
+docs/                           # протокол Universal API (в плагин не попадает)
+plugins/learnpress-woo-payment/ # копия аддона ThimPress для справки (в плагин не попадает)
 ```
+
+`docs/`, `plugins/`, `.github/` исключены из архива плагина через `.gitattributes` (`export-ignore`).
+
+## Выпуск новой версии
+
+1. Правка в `paycardsmv.php`, поднять `Version:` в заголовке.
+2. Push в `main`. Workflow `Release` проверяет `php -l`, создаёт тег, равный версии (например `1.3.2`), и релиз с `paycardsmv.zip` (верхняя папка `paycardsmv/`).
+3. Git Updater на сайте видит новую версию в течение ~12 часов (или сразу по «Обновить кэш» в настройках Git Updater) и предлагает обновление на странице «Плагины».
+
+Тег обязан совпадать с `Version:`: Git Updater скачивает самый новый тег, а сравнивает версию из `main`. Теги вручную не создаём — это делает workflow.
+
+Откат: в настройках Git Updater включить переключение веток; на странице «Плагины» у плагина появится выбор тега. Либо скачать `paycardsmv.zip` нужной версии со страницы Releases и загрузить через «Плагины → Добавить новый → Загрузить» с заменой текущего.
+
+## Настройка шлюза
+
+1. **WooCommerce → Настройки → Платежи → mygate** — URL `…/api/payment/init`, счета и ключи из кабинета шлюза.
+2. На checkout обязательны **email и телефон** (иначе шлюз отвечает `311`).
+3. В кабинете шлюза (отдельно для тестового и боевого аккаунта):
+   - checkURL: `https://prooqu.kz/wc-api/mygate_check`
+   - payURL: `https://prooqu.kz/wc-api/mygate_pay`
+   - URL возврата: `https://prooqu.kz/rezult/` — страница WordPress с шорткодами `[mygate_return_success]` и `[mygate_return_error]`.
+4. Способ оплаты (карта / СБП) выбирается на странице оформления заказа; СБП показывается только для RUB и при заполненных `account_SBP` и ключах SBP.
+5. Переводы: `languages/paycardsmv-ru_RU.po`, редактируются через Loco Translate.
+6. Диагностика: **WooCommerce → mygate: тест** (тест checkURL/payURL и лог). Лог пишется только при включённом «Режиме отладки».
