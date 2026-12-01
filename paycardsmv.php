@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI: https://github.com/StBlacky/prooqu-paycardsmv
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.3.2
+  Version: 1.3.3
   Author: StB
   Author URI:
   Text Domain: paycardsmv
@@ -316,6 +316,16 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 				return get_woocommerce_currency();
 			}
 
+			/**
+			 * When card and SBP are both offered, the gateway title is redundant next to the method radios.
+			 */
+			public function get_title() {
+				if ( count( $this->get_pay_methods( $this->get_checkout_currency() ) ) > 1 ) {
+					return '';
+				}
+				return parent::get_title();
+			}
+
 			public function payment_fields() {
 				if ( $this->description ) {
 					echo wpautop( wp_kses_post( $this->description ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
@@ -325,6 +335,8 @@ if ( ! class_exists( 'WC_MYGATEWAY' ) ) {
 					echo '<input type="hidden" name="mygate_pay_method" value="card" />';
 					return;
 				}
+				// Hide the empty gateway label; choice is the card/SBP radios below.
+				echo '<style>.woocommerce-checkout .payment_methods .payment_method_mygate>label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}</style>';
 				echo '<fieldset class="mygate-pay-methods">';
 				$first = true;
 				foreach ( $methods as $key => $label ) {
@@ -1089,7 +1101,7 @@ if ( ! function_exists( 'mygate_success_payment' ) ) :
 
 		$profile_url = mygate_courses_profile_url( $order );
 		if ( $profile_url ) {
-			$html .= '<p><a class="button" href="' . esc_url( $profile_url ) . '">' . esc_html__( 'Go to my courses', 'paycardsmv' ) . '</a></p>';
+			$html .= '<p class="mygate-result-actions" style="margin-top:1.5em;"><a class="button" href="' . esc_url( $profile_url ) . '">' . esc_html__( 'Go to my courses', 'paycardsmv' ) . '</a></p>';
 		}
 		$html .= '</div>';
 		return $html;
@@ -1125,7 +1137,7 @@ if ( ! function_exists( 'mygate_error_payment' ) ) :
 		if ( ! $courses_url ) {
 			$courses_url = wc_get_page_permalink( 'shop' );
 		}
-		$html .= '<p><a class="button" href="' . esc_url( $courses_url ) . '">' . esc_html__( 'Back to courses', 'paycardsmv' ) . '</a></p>';
+		$html .= '<p class="mygate-result-actions" style="margin-top:1.5em;"><a class="button" href="' . esc_url( $courses_url ) . '">' . esc_html__( 'Back to courses', 'paycardsmv' ) . '</a></p>';
 		$html .= '</div>';
 		return $html;
 	}
