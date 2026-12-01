@@ -3,7 +3,7 @@
   Plugin Name: visa/mc/ips payment woocommerce multicurrency GBP/EUR/USD/RUB
   Plugin URI: https://github.com/StBlacky/prooqu-paycardsmv
   Description: APPEX / Universal API (payment/init, HMAC-SHA256).
-  Version: 1.3.1
+  Version: 1.3.2
   Author: StB
   Author URI:
   Text Domain: paycardsmv
@@ -17,6 +17,11 @@ add_action( 'init', 'mygate_load_textdomain' );
 if ( ! function_exists( 'mygate_load_textdomain' ) ) :
 	function mygate_load_textdomain() {
 		load_plugin_textdomain( 'paycardsmv', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
+
+		// load_plugin_textdomain() only registers the path; a Loco "Custom" file can then take over
+		// just-in-time loading and hide the bundled translation, so load the bundled file explicitly.
+		$locale = apply_filters( 'plugin_locale', determine_locale(), 'paycardsmv' );
+		load_textdomain( 'paycardsmv', __DIR__ . '/languages/paycardsmv-' . $locale . '.mo', $locale );
 	}
 endif;
 
